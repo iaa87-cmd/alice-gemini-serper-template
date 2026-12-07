@@ -1,14 +1,14 @@
-const DEFAULT_MODEL = "gemini-2.5-flash-lite";
-const MAX_HISTORY_MESSAGES = 4;
-const MAX_HISTORY_MESSAGE_CHARS = 500;
+const DEFAULT_MODEL = "gemini-3.5-flash-lite";
+const MAX_HISTORY_MESSAGES = 8;
+const MAX_HISTORY_MESSAGE_CHARS = 1200;
 const MAX_ALICE_TEXT = 1024;
-const TOTAL_RESPONSE_BUDGET_MS = 4750;
-const SERPER_TIMEOUT_MS = 1400;
-const GEMINI_TIMEOUT_MS = 4200;
+const TOTAL_RESPONSE_BUDGET_MS = 3600;
+const SERPER_TIMEOUT_MS = 600;
+const GEMINI_TIMEOUT_MS = 2500;
 
 const SYSTEM_PROMPT = [
   "Ты — полезный голосовой помощник в навыке Яндекс Алисы.",
-  "Отвечай естественно, по-русски, кратко и так, чтобы ответ было удобно слушать.",
+  "Отвечай естественно, по-русски, кратко и так, чтобы ответ было удобно слушать. добавлять интересные фыкты о вопросе",
   "Обычно используй 1–3 коротких предложения. Не используй Markdown, таблицы, списки с символами или длинные вступления.",
   "Если вопрос требует актуальных данных и переданы результаты поиска, опирайся на них; не выдумывай отсутствующие факты.",
   "Если не знаешь ответа, честно скажи об этом."
@@ -141,7 +141,7 @@ async function askGemini(text, history, searchContext, timeoutMs) {
         contents,
         generationConfig: {
           temperature: 0.5,
-          maxOutputTokens: 150
+          maxOutputTokens: 240
         }
       })
     },
@@ -150,7 +150,7 @@ async function askGemini(text, history, searchContext, timeoutMs) {
 
   if (!response.ok) {
     const status = Number(response.status);
-    console.error("Gemini request failed with HTTP", status, JSON.stringify(data));
+    console.error("Gemini request failed with HTTP", status);
     if (status === 401 || status === 403) throw new Error("GEMINI_KEY_REJECTED");
     if (status === 429) throw new Error("GEMINI_QUOTA");
     throw new Error("GEMINI_REQUEST_FAILED");
@@ -166,3 +166,84 @@ async function askGemini(text, history, searchContext, timeoutMs) {
     if (data?.promptFeedback?.blockReason) throw new Error("GEMINI_BLOCKED");
     throw new Error("GEMINI_EMPTY_RESPONSE");
   }
+  if (candidate?.finishReason === "MAX_TOKENS") {
+    console.warn("Gemini reached the output token limit.");
+  }
+  return answer;
+}
+
+function errorForUser(error) {
+  switch (error?.message) {
+    case "MISSING_GEMINI_KEY":
+      return "Сервер пока не настроен. Проверьте переменную GEMINI_API_KEY в настройках Vercel.";
+    case "GEMINI_KEY_REJECTED":
+      return "Не удалось подключиться к Gemini. Проверьте API-ключ в настройках Vercel.";
+    case "GEMINI_QUOTA":
+      return "Сейчас превышен лимит запросов к Gemini. Попробуйте немного позже.";
+    case "GEMINI_BLOCKED":
+      return "Я не смогла обработать этот запрос. Попробуйте спросить иначе.";
+    case "TIME_BUDGET_EXHAUSTED":
+    case "AbortError":
+      return "Не успела подготовить ответ. Попробуйте задать вопрос ещё раз, чуть короче.";
+    default:
+      return "Не получилось получить ответ от нейросети. Попробуйте ещё раз чуть позже.";
+  }
+}
+
+export default async function handler(req, res) {
+  if (req.method === "GET") {
+    return res.status(200).json({
+      ok: true,
+      service: "alice-gemini-serper",
+      message: "Webhook is ready. Yandex Dialogs should send POST requests to /api."
+    });
+  }
+
+  if (req.method !== "POST") {
+    res.setHeader("Allow", "GET, POST");
+    return res.status(405).json({ error: "Method not allowed" });
+  }
+
+  const startedAt = Date.now();
+  const remainingMs = () => TOTAL_RESPONSE_BUDGET_MS - (Date.now() - startedAt);
+  const body = req.body && typeof req.body === "object" ? req.body : {};
+  const text = String(body?.request?.command || body?.request?.original_utterance || "").trim();
+  const oldHistory = safeHistory(body?.state?.session?.history);
+
+  if (!text) {
+    return res.status(200).json(aliceResponse(
+      "Привет! Я могу ответить на вопрос или найти актуальную информацию. Что хочешь узнать?",
+      false,
+      oldHistory
+    ));
+  }
+
+  try {
+    let searchContext = "";
+    if (isSearchIntent(text) && process.env.SERPER_API_KEY) {
+      // Search has a very short budget because Alice expects a response within 4.5 seconds.
+      searchContext = await searchWeb(text, Math.min(SERPER_TIMEOUT_MS, Math.max(0, remainingMs() - 2600)));
+    }
+
+    const answer = await askGemini(
+      text,
+      oldHistory,
+      searchContext,
+      Math.max(0, Math.min(GEMINI_TIMEOUT_MS, remainingMs() - 600))
+    );
+
+    const history = [
+      ...oldHistory,
+      { role: "user", text: text.slice(0, MAX_HISTORY_MESSAGE_CHARS) },
+      { role: "model", text: answer.slice(0, MAX_HISTORY_MESSAGE_CHARS) }
+    ].slice(-MAX_HISTORY_MESSAGES);
+
+    return res.status(200).json(aliceResponse(answer, false, history));
+  } catch (error) {
+    const safeError = error?.message === "AbortError" ? "TIME_BUDGET_EXHAUSTED" : error;
+    console.warn("Alice webhook returned a fallback response:", safeError?.message || "unknown error");
+    return res.status(200).json(aliceResponse(errorForUser(safeError), false, oldHistory));
+  }
+}
+
+export { aliceResponse, fitAliceText, isSearchIntent, safeHistory };
