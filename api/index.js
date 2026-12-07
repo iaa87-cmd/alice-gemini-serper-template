@@ -1,15 +1,15 @@
-const DEFAULT_MODEL = "gemini-3.5-flash-lite";
-const MAX_HISTORY_MESSAGES = 8;
-const MAX_HISTORY_MESSAGE_CHARS = 1200;
+const DEFAULT_MODEL = "gemini-2.5-flash-lite";
+const MAX_HISTORY_MESSAGES = 4;
+const MAX_HISTORY_MESSAGE_CHARS = 500;
 const MAX_ALICE_TEXT = 1024;
-const TOTAL_RESPONSE_BUDGET_MS = 4300;
-const SERPER_TIMEOUT_MS = 1200;
-const GEMINI_TIMEOUT_MS = 3400;
+const TOTAL_RESPONSE_BUDGET_MS = 4750;
+const SERPER_TIMEOUT_MS = 1400;
+const GEMINI_TIMEOUT_MS = 4200;
 
 const SYSTEM_PROMPT = [
   "Ты — полезный голосовой помощник в навыке Яндекс Алисы.",
-  "Отвечай естественно, по-русски умными словами, кратко и так, чтобы ответ было удобно слушать.",
-  "Обычно используй 1–5 коротких предложения. Так же давай советы по заданным вопросам. Не используй Markdown, таблицы, списки с символами или длинные вступления.",
+  "Отвечай естественно, по-русски, кратко и так, чтобы ответ было удобно слушать.",
+  "Обычно используй 1–3 коротких предложения. Не используй Markdown, таблицы, списки с символами или длинные вступления.",
   "Если вопрос требует актуальных данных и переданы результаты поиска, опирайся на них; не выдумывай отсутствующие факты.",
   "Если не знаешь ответа, честно скажи об этом."
 ].join(" ");
@@ -141,7 +141,8 @@ async function askGemini(text, history, searchContext, timeoutMs) {
         contents,
         generationConfig: {
           temperature: 0.5,
-          maxOutputTokens: 240
+          maxOutputTokens: 150,
+          thinkingConfig: { thinkingBudget: 0 }
         }
       })
     },
@@ -212,7 +213,7 @@ export default async function handler(req, res) {
 
   if (!text) {
     return res.status(200).json(aliceResponse(
-      "Привет мой любимые люди! Чем могу помочь?",
+      "Привет! Я могу ответить на вопрос или найти актуальную информацию. Что хочешь узнать?",
       false,
       oldHistory
     ));
@@ -221,15 +222,14 @@ export default async function handler(req, res) {
   try {
     let searchContext = "";
     if (isSearchIntent(text) && process.env.SERPER_API_KEY) {
-      // Search has a very short budget because Alice expects a response within 4.5 seconds.
-      searchContext = await searchWeb(text, Math.min(SERPER_TIMEOUT_MS, Math.max(0, remainingMs() - 1800)));
+      searchContext = await searchWeb(text, Math.min(SERPER_TIMEOUT_MS, Math.max(0, remainingMs() - 2800)));
     }
 
     const answer = await askGemini(
       text,
       oldHistory,
       searchContext,
-      Math.max(0, Math.min(GEMINI_TIMEOUT_MS, remainingMs() - 300))
+      Math.max(0, Math.min(GEMINI_TIMEOUT_MS, remainingMs() - 150))
     );
 
     const history = [
