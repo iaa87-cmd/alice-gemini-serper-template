@@ -1,10 +1,10 @@
 const DEFAULT_MODEL = "gemini-3.5-flash-lite";
-const MAX_HISTORY_MESSAGES = 4;
-const MAX_HISTORY_MESSAGE_CHARS = 500;
+const MAX_HISTORY_MESSAGES = 8;
+const MAX_HISTORY_MESSAGE_CHARS = 1200;
 const MAX_ALICE_TEXT = 1024;
-const TOTAL_RESPONSE_BUDGET_MS = 4750;
-const SERPER_TIMEOUT_MS = 1400;
-const GEMINI_TIMEOUT_MS = 4200;
+const TOTAL_RESPONSE_BUDGET_MS = 3600;
+const SERPER_TIMEOUT_MS = 600;
+const GEMINI_TIMEOUT_MS = 2500;
 
 const SYSTEM_PROMPT = [
   "Ты — полезный голосовой помощник в навыке Яндекс Алисы.",
